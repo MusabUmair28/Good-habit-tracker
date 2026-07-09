@@ -47,7 +47,8 @@ const state = {
   loading: true,
   authMode: 'login',
   modalMode: null,
-  modalHabitId: null
+  modalHabitId: null,
+  selectedDateKey: getTodayKey()
 };
 
 const appRoot = document.getElementById('app');
@@ -179,9 +180,22 @@ function getRecentDateKeys(days = 7) {
   return keys;
 }
 
-function getDateLabel(dateKey) {
+function getSelectedDateLabel(dateKey) {
   const date = parseDateKey(dateKey);
-  return date.toLocaleDateString('default', { weekday: 'short', month: 'short', day: 'numeric' });
+  return date.toLocaleDateString('default', { weekday: 'long', month: 'short', day: 'numeric' });
+}
+
+function getAdjacentDate(dateKey, direction) {
+  const date = parseDateKey(dateKey);
+  date.setDate(date.getDate() + direction);
+  return formatDateKey(date);
+}
+
+function getHabitsForDate(dateKey) {
+  return state.habits.map((habit) => ({
+    ...habit,
+    completed: Boolean(habit.completed_dates?.[dateKey])
+  }));
 }
 
 function openModal(habit = null) {
@@ -279,7 +293,6 @@ async function toggleHabitCompletion(habit) {
 async function saveAgeGroup(ageGroup) {
   if (!state.user?.uid) return;
   const userRef = doc(db, 'users', state.user.uid);
-  const starterHabits = getStarterHabits(ageGroup);
   try {
     const profilePayload = {
       username: state.profile?.username || state.user.displayName || 'Friend',
@@ -290,55 +303,12 @@ async function saveAgeGroup(ageGroup) {
     await setDoc(userRef, profilePayload, { merge: true });
     state.profile = profilePayload;
     state.activeView = 'dashboard';
-    showMessage('Setting up your starter habits...', 'info');
-    render();
-
-    const habitsCol = collection(db, 'users', state.user.uid, 'habits');
-    const createTasks = starterHabits.map((habit) =>
-      addDoc(habitsCol, {
-        ...habit,
-        created_at: new Date().toISOString(),
-        completed_dates: {}
-      })
-    );
-    await Promise.all(createTasks);
-
-    showMessage('Your starter habits are ready.', 'success');
+    showMessage('Great! Add your custom habits to start tracking.', 'success');
     render();
   } catch (error) {
     console.error(error);
-    showMessage('Could not create your starter pack.', 'error');
+    showMessage('Unable to save your age group at the moment.', 'error');
   }
-}
-
-function getStarterHabits(ageGroup) {
-  if (ageGroup === 'under-16') {
-    return [
-      { name: 'Read a book for 20 mins', category: 'Learning', frequency: 'daily' },
-      { name: 'Limit screen time to 2 hours', category: 'Routine', frequency: 'daily' },
-      { name: 'Drink 8 glasses of water', category: 'Health', frequency: 'daily' },
-      { name: 'Complete homework / Study', category: 'Learning', frequency: 'daily' },
-      { name: 'Do 15 minutes of physical activity', category: 'Health', frequency: 'daily' }
-    ];
-  }
-
-  if (ageGroup === '16-21') {
-    return [
-      { name: 'No Porn / No Masturbation', category: 'Discipline', frequency: 'daily' },
-      { name: 'Exercise / Hit the Gym for 45 mins', category: 'Health', frequency: 'daily' },
-      { name: 'Code / Learn a high-value skill for 1 hour', category: 'Skill Building', frequency: 'daily' },
-      { name: 'Wake up before 7:00 AM', category: 'Routine', frequency: 'daily' },
-      { name: 'Journal / Meditate for 10 mins', category: 'Mental Health', frequency: 'daily' }
-    ];
-  }
-
-  return [
-    { name: 'No Porn / Digital Detox', category: 'Discipline', frequency: 'daily' },
-    { name: 'Review daily budget/expenses', category: 'Finance', frequency: 'daily' },
-    { name: '30 minutes of focused professional learning', category: 'Career', frequency: 'daily' },
-    { name: '7-8 hours of quality sleep', category: 'Health', frequency: 'daily' },
-    { name: 'Healthy meal prepping / No junk food', category: 'Health', frequency: 'daily' }
-  ];
 }
 
 async function signInWithEmail(event) {
@@ -551,7 +521,7 @@ function renderOnboarding() {
         <div class="mb-6">
           <p class="mb-2 text-sm font-semibold uppercase tracking-[0.24em] text-emerald-600">Onboarding</p>
           <h2 class="text-3xl font-semibold">Choose your age group</h2>
-          <p class="mt-2 max-w-2xl text-slate-600 dark:text-slate-300">We’ll build a starter pack that fits your current stage of life.</p>
+          <p class="mt-2 max-w-2xl text-slate-600 dark:text-slate-300">Choose your age group, then add only the custom habits you want to track.</p>
         </div>
         <div class="grid gap-4 md:grid-cols-3">
           ${[
@@ -693,20 +663,7 @@ function renderDashboard() {
 }
 
 function renderAnalytics() {
-  const monthLabel = new Date().toLocaleString('default', { month: 'long', year: 'numeric' });
-  const monthDays = [];
-  const today = new Date();
-  const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-  const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-  const startOffset = firstDay.getDay();
-
-  for (let index = 0; index < startOffset; index += 1) {
-    monthDays.push('');
-  }
-  for (let day = 1; day <= lastDay.getDate(); day += 1) {
-    monthDays.push(day);
-  }
-
+  const selectedHabits = getHabitsForDate(state.selectedDateKey);
   const bestStreak = state.habits.reduce((max, habit) => Math.max(max, calculateBestStreak(habit)), 0);
   const currentStreak = state.habits.reduce((max, habit) => Math.max(max, calculateCurrentStreak(habit)), 0);
   const completionRate = state.habits.length ? Math.round(state.habits.reduce((total, habit) => total + calculateCompletionRate(habit), 0) / state.habits.length) : 0;
@@ -718,7 +675,7 @@ function renderAnalytics() {
       <header class="mb-6 flex flex-col gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p class="text-sm font-semibold uppercase tracking-[0.2em] text-emerald-600">Analytics</p>
-          <h2 class="text-2xl font-semibold">See how your routines are shaping up.</h2>
+          <h2 class="text-2xl font-semibold">View one day at a time.</h2>
         </div>
         <div class="flex items-center gap-3">
           <button id="themeToggle" class="rounded-full border border-slate-300 px-3 py-2 text-sm font-medium transition hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800" type="button">${state.theme === 'dark' ? '☀️ Light' : '🌙 Dark'}</button>
@@ -731,27 +688,26 @@ function renderAnalytics() {
 
       <div class="grid gap-5 lg:grid-cols-[1.1fr_0.9fr]">
         <section class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div class="mb-4 flex items-center justify-between">
+          <div class="mb-4 flex items-center justify-between gap-4">
             <div>
-              <p class="text-sm font-semibold uppercase tracking-[0.2em] text-emerald-600">Calendar</p>
-              <h3 class="text-xl font-semibold">${monthLabel}</h3>
+              <p class="text-sm font-semibold uppercase tracking-[0.2em] text-emerald-600">Selected day</p>
+              <h3 class="text-xl font-semibold">${getSelectedDateLabel(state.selectedDateKey)}</h3>
+            </div>
+            <div class="flex gap-2">
+              <button id="previousDayBtn" class="rounded-full border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">Prev</button>
+              <button id="nextDayBtn" class="rounded-full border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">Next</button>
             </div>
           </div>
-          <div class="grid grid-cols-7 gap-2 text-center text-sm text-slate-500 dark:text-slate-400">
-            ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => `<div class="font-medium">${day}</div>`).join('')}
-            ${monthDays.map((day) => {
-              if (!day) {
-                return '<div class="h-10 rounded-xl bg-transparent"></div>';
-              }
-              const key = formatDateKey(new Date(today.getFullYear(), today.getMonth(), day));
-              const count = getHabitCompletionCount(key);
-              const isToday = key === todayKey;
-              return `
-                <div class="flex h-10 items-center justify-center rounded-xl border border-slate-200 text-sm ${isToday ? 'border-emerald-500 bg-emerald-500/10 font-semibold text-emerald-600' : count ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-white dark:border-slate-800 dark:bg-slate-950'}">
-                  ${day}
+          <div class="rounded-3xl border border-slate-200 bg-slate-50 p-5 dark:border-slate-800 dark:bg-slate-950">
+            <p class="text-sm font-medium text-slate-700 dark:text-slate-300">${selectedHabits.filter((habit) => habit.completed).length} / ${selectedHabits.length} habits complete</p>
+            <div class="mt-4 space-y-3">
+              ${selectedHabits.length ? selectedHabits.map((habit) => `
+                <div class="flex items-center justify-between rounded-2xl border border-slate-200 px-3 py-3 dark:border-slate-800 ${habit.completed ? 'bg-[#E8F8F5]' : 'bg-white dark:bg-slate-900'}">
+                  <span class="text-sm font-medium text-slate-700 dark:text-slate-200">${habit.name}</span>
+                  <span class="text-sm font-semibold ${habit.completed ? 'text-green-600' : 'text-slate-500 dark:text-slate-400'}">${habit.completed ? 'Done' : 'Pending'}</span>
                 </div>
-              `;
-            }).join('')}
+              `).join('') : '<p class="text-sm text-slate-500 dark:text-slate-400">No habits found for this day. Add a habit or use the previous/next buttons to choose another day.</p>'}
+            </div>
           </div>
         </section>
 
@@ -777,22 +733,6 @@ function renderAnalytics() {
               </div>
             </div>
           </div>
-          <div class="mt-5 rounded-3xl border border-slate-200 bg-slate-50 p-5 dark:border-slate-800 dark:bg-slate-950">
-            <p class="text-sm font-semibold uppercase tracking-[0.2em] text-emerald-600">Daily progress</p>
-            <div class="mt-4 grid gap-3 sm:grid-cols-2">
-              ${getRecentDateKeys(7).map((dateKey) => {
-                const count = getHabitCompletionCount(dateKey);
-                return `
-                  <div class="rounded-2xl border border-slate-200 bg-white p-4 text-left dark:border-slate-800 dark:bg-slate-900">
-                    <p class="text-sm font-medium text-slate-700 dark:text-slate-300">${getDateLabel(dateKey)}</p>
-                    <p class="mt-2 text-2xl font-semibold">${count}/${state.habits.length}</p>
-                    <p class="text-xs text-slate-500 dark:text-slate-400">Completed habits</p>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </div>
-
           <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <p class="text-sm font-semibold uppercase tracking-[0.2em] text-emerald-600">Habit snapshot</p>
             <div class="mt-3 space-y-3">
@@ -815,6 +755,20 @@ function renderAnalytics() {
     render();
   });
   appRoot.querySelector('#logoutButton').addEventListener('click', signUserOut);
+  const previousBtn = appRoot.querySelector('#previousDayBtn');
+  const nextBtn = appRoot.querySelector('#nextDayBtn');
+  if (previousBtn) {
+    previousBtn.addEventListener('click', () => {
+      state.selectedDateKey = getAdjacentDate(state.selectedDateKey, -1);
+      render();
+    });
+  }
+  if (nextBtn) {
+    nextBtn.addEventListener('click', () => {
+      state.selectedDateKey = getAdjacentDate(state.selectedDateKey, 1);
+      render();
+    });
+  }
 }
 
 function render() {
